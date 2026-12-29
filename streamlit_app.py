@@ -7,6 +7,7 @@ from datetime import datetime, time, timedelta, timezone
 
 import numpy as np
 import pandas as pd
+import plotly.graph_objects as go
 import requests
 import streamlit as st
 import yfinance as yf
