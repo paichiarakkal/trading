@@ -2,6 +2,7 @@ import json
 import os
 import re
 import sqlite3
+import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, time, timedelta, timezone
 
@@ -23,8 +24,8 @@ DB_FILE = "paichi_terminal_v16.db"
 NIFTY_LOT_SIZE = 75
 UPSTOX_BASIC_ORDER_FEE = 20.0  # ₹20 per order (round-trip ≈ ₹40)
 
-TELEGRAM_BOT_TOKEN = st.secrets.get("TELEGRAM_BOT_TOKEN", "")
-TELEGRAM_CHAT_ID = st.secrets.get("TELEGRAM_CHAT_ID", "")
+WA_PHONE = st.secrets.get("WA_PHONE", "")
+WA_API_KEY = st.secrets.get("WA_API_KEY", "")
 GROQ_API_KEY = st.secrets.get("GROQ_API_KEY", "")
 TEXT_GROQ_MODEL = st.secrets.get("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -327,30 +328,27 @@ for key, default in [
     ("auto_refresh_enabled", False),
     ("use_ai_signal_in_advisor", False),
     ("last_entry_plan", None),
-    ("auto_tg_alerts", True),
+    ("auto_wa_alerts", True),
     ("aplus_strict", True),
     ("daily_max_loss", 1500.0),
     ("daily_target_profit", 3000.0),
-    ("last_tg_signal_key", ""),
+    ("last_wa_signal_key", ""),
     ("news_list", []),
 ]:
     if key not in st.session_state:
         st.session_state[key] = default
 
 
-# --- 5. TELEGRAM & INDICATORS ---
-def send_telegram_alert(message_text: str) -> bool:
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+# --- 5. WHATSAPP & INDICATORS ---
+def send_callmebot_whatsapp(message_text: str) -> bool:
+    if not WA_PHONE or not WA_API_KEY:
         return False
-    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    payload = {
-        "chat_id": TELEGRAM_CHAT_ID,
-        "text": message_text,
-        "disable_web_page_preview": True,
-    }
+    url = (
+        f"https://api.callmebot.com/whatsapp.php?phone={WA_PHONE}"
+        f"&text={urllib.parse.quote(message_text)}&apikey={WA_API_KEY}"
+    )
     try:
-        r = requests.post(url, json=payload, timeout=10)
-        return r.status_code == 200
+        return requests.get(url, timeout=10).status_code == 200
     except Exception:
         return False
 
@@ -705,6 +703,7 @@ def run_stock_ai_agent(user_query: str, risk_context: str = "") -> str:
 
 
 def generate_pre_market_briefing() -> str:
+    # 1. പ്രധാന ഗ്ലോബൽ & ഇന്ത്യൻ മാർക്കറ്റ് സൂചികകൾ എടുക്കുന്നു
     tickers = {
         "NIFTY_PREV": "^NSEI",
         "INDIA_VIX": "^INDIAVIX",
@@ -729,10 +728,11 @@ def generate_pre_market_briefing() -> str:
         except Exception:
             snapshot[label] = "N/A"
 
+    # 2. ഏറ്റവും പുതിയ വാർത്തകൾ എടുക്കുന്നു
     news = get_market_news()
     headlines = "\n".join([f"- {n['title']}" for n in news[:4]]) if news else "പ്രത്യേക വാർത്തകളില്ല"
 
-    header = f"🌅 PAICHI PRE-MARKET BRIEFING\n📅 {datetime.now(IST).strftime('%d %b %Y | %I:%M %p IST')}\n\n"
+    header = f"🌅 *PAICHI PRE-MARKET BRIEFING*\n📅 {datetime.now(IST).strftime('%d %b %Y | %I:%M %p IST')}\n\n"
     snap_lines = "\n".join([f"• {k}: {v}" for k, v in snapshot.items()])
 
     client = get_groq_client()
@@ -742,6 +742,7 @@ def generate_pre_market_briefing() -> str:
             f"{snap_lines}\n\n📰 വാർത്തകൾ:\n{headlines}"
         )
 
+    # 3. Groq AI ഉപയോഗിച്ച് Pre-Market പ്ലാൻ തയ്യാറാക്കുന്നു
     prompt = f"""
     നീ ഒരു പ്രൊഫഷണൽ Pre-Market ട്രേഡിംഗ് കോച്ചാണ്. താഴെ നൽകിയ ഡാറ്റ പരിശോധിച്ച് ഇന്നത്തെ ഇന്ത്യൻ മാർക്കറ്റ് (Nifty/BankNifty) എങ്ങനെയായിരിക്കുമെന്ന് മലയാളത്തിൽ ചുരുക്കി പറയുക.
 
@@ -749,7 +750,7 @@ def generate_pre_market_briefing() -> str:
     Top News:
     {headlines}
 
-    താഴെ പറയുന്ന 4 പോയിന്റുകളായി മാത്രം ഉത്തരം നൽകുക (Telegram-ൽ വായിക്കാൻ പാകത്തിന് ചുരുക്കി എഴുതുക):
+    താഴെ പറയുന്ന 4 പോയിന്റുകളായി മാത്രം ഉത്തരം നൽകുക (WhatsApp-ൽ വായിക്കാൻ പാകത്തിന് ചുരുക്കി എഴുതുക):
     1. 🌍 Global & Crude Cues (പോസിറ്റീവ് / നെഗറ്റീവ് / സൈഡ്‌വേസ്)
     2. ⚡ Volatility & VIX Check (ലോട്ട് സൈസ് സാധാരണ പോലെ മതിയോ അതോ കുറയ്ക്കണോ?)
     3. 📰 Key News Impact (ശ്രദ്ധിക്കേണ്ട വാർത്തകൾ)
@@ -898,16 +899,12 @@ else:
             st.info(f"📰 {get_news_sentiment(st.session_state.news_list)}")
 
         c1, c2 = st.columns(2)
-        if c1.button("🌅 Send 9 AM Pre-Market Plan to Telegram"):
-            msg = (
-                f"🌅 Pre-Market Plan\n"
-                f"S1: {chosen['s1']:.1f} | Pivot: {chosen['pivot']:.1f} | R1: {chosen['r1']:.1f}\n"
-                f"Rule: 1-Day 1-Trade | Max Loss: ₹{st.session_state.daily_max_loss:.0f}"
-            )
-            st.success("Sent to Telegram!" if send_telegram_alert(msg) else "Configure TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID in Secrets.")
-        if c2.button("📲 Send Signal Alert to Telegram"):
-            msg = f"🚀 {chosen['name']}: {chosen['signal']} @ {chosen['price']:.2f} ({chosen['filter_note']})"
-            st.success("Sent to Telegram!" if send_telegram_alert(msg) else "Configure TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID in Secrets.")
+        if c1.button("🌅 Send 9 AM Pre-Market Plan"):
+            msg = f"🌅 *Pre-Market Plan*\nS1: {chosen['s1']:.1f} | Pivot: {chosen['pivot']:.1f} | R1: {chosen['r1']:.1f}\nRule: 1-Day 1-Trade | Max Loss: ₹{st.session_state.daily_max_loss:.0f}"
+            st.success("Sent!" if send_callmebot_whatsapp(msg) else "Configure WA secrets.")
+        if c2.button("📲 Send Signal Alert"):
+            msg = f"🚀 *{chosen['name']}*: {chosen['signal']} @ {chosen['price']:.2f} ({chosen['filter_note']})"
+            st.success("Sent!" if send_callmebot_whatsapp(msg) else "Configure WA secrets.")
 
     elif app_mode == "📈 Chart":
         fig = go.Figure(data=[go.Candlestick(x=hist_df[time_col], open=hist_df["Open"], high=hist_df["High"], low=hist_df["Low"], close=hist_df["Close"])])
@@ -1013,13 +1010,13 @@ else:
                 st.session_state["pm_report"] = report
                 save_ai_history(curr_user, "Pre-Market Briefing", report)
 
-        if col_pm2.button("📲 Send Briefing to Telegram"):
+        if col_pm2.button("📲 Send Briefing to WhatsApp"):
             report = st.session_state.get("pm_report") or generate_pre_market_briefing()
             st.session_state["pm_report"] = report
-            if send_telegram_alert(report):
-                st.success("Pre-Market Briefing Telegram-ൽ അയച്ചു!")
+            if send_callmebot_whatsapp(report):
+                st.success("Pre-Market Briefing WhatsApp-ൽ അയച്ചു!")
             else:
-                st.error("Telegram അയക്കാൻ സാധിച്ചില്ല. Secrets-ൽ TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID പരിശോധിക്കുക.")
+                st.error("WhatsApp അയക്കാൻ സാധിച്ചില്ല. Secrets പരിശോധിക്കുക.")
 
         if "pm_report" in st.session_state:
             st.info(st.session_state["pm_report"])
@@ -1061,7 +1058,7 @@ else:
             value=st.session_state.use_ai_signal_in_advisor,
         )
         st.session_state.aplus_strict = st.toggle("🎯 Enable A+ Strict Filter", value=st.session_state.aplus_strict)
-        st.session_state.auto_tg_alerts = st.toggle("📲 Auto Telegram Alerts", value=st.session_state.auto_tg_alerts)
+        st.session_state.auto_wa_alerts = st.toggle("📲 Auto WhatsApp Alerts", value=st.session_state.auto_wa_alerts)
         st.session_state.daily_max_loss = st.number_input("Daily Max Risk (₹)", min_value=500.0, value=float(st.session_state.daily_max_loss), step=250.0)
         st.session_state.daily_target_profit = st.number_input("Daily Profit Target (₹)", min_value=500.0, value=float(st.session_state.daily_target_profit), step=250.0)
         if kill_locked:
