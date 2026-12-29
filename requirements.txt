@@ -1,8 +1,10 @@
-streamlit
-streamlit-autorefresh
-yfinance
+streamlit>=1.32.0
+pandas>=2.0.0
+requests>=2.31.0
+streamlit-mic-recorder>=0.0.4
+streamlit-autorefresh>=1.0.1
+streamlit-calendar>=1.1.1
+google-generativeai>=0.3.0
 groq
-requests
-numpy
-pandas
-plotly>=5.0.0
+yfinance
+plotly
