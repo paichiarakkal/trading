@@ -1,0 +1,8 @@
+streamlit
+streamlit-autorefresh
+yfinance
+groq
+requests
+numpy
+pandas
+plotly>=5.0.0
